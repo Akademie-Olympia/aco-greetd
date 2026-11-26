@@ -1,0 +1,25 @@
+# ReGreet settings of the ACO login screen. Colours, font and rounding come from
+# style.css (which imports the generated theme); see `aco-greeter --help`.
+
+[background]
+# Generated ACO background, or the image set with `sudo aco-greeter background FILE`.
+path = "/var/lib/aco-greetd/background"
+fit = "Cover"
+
+[GTK]
+application_prefer_dark_theme = true
+cursor_theme_name = "Adwaita"
+icon_theme_name = "Adwaita"
+theme_name = "Adwaita"
+
+[commands]
+reboot = ["systemctl", "reboot"]
+poweroff = ["systemctl", "poweroff"]
+
+[appearance]
+greeting_msg = "Willkommen"
+
+[widget.clock]
+format = "%A, %d. %B   %H:%M"
+resolution = "1s"
+label_width = 320

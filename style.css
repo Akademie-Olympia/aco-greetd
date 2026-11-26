@@ -1,0 +1,5 @@
+/* ACO login screen (ReGreet, GTK 4).
+ * Theme colours, font and rounding are generated into /var/lib/aco-greetd/theme.css
+ * by `sudo aco-greeter theme [USER]`. Add your own rules below the import; they win.
+ * Customise a copy: `sudo aco-greeter customize`, then edit /etc/aco-greetd/style.css. */
+@import url("file:///var/lib/aco-greetd/theme.css");

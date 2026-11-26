@@ -1,0 +1,13 @@
+# greetd configuration of the ACO login screen (aco-greetd).
+# Used through the greetd.service drop-in (aco-greeter greetd); /etc/greetd/config.toml
+# stays untouched. To change it, run `sudo aco-greeter customize` and edit /etc/aco-greetd/.
+
+[terminal]
+vt = 1
+
+[default_session]
+# cage runs ReGreet as a kiosk as the unprivileged "greeter" user. Without
+# cage's -s there is no VT switching from the login screen; greetd restarts the
+# greeter if it ever exits.
+command = "cage -d -m last -- aco-greeter run"
+user = "greeter"

@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# aco-greeter: the ACO login screen (greetd + ReGreet in cage).
+#
+#   aco-greeter theme [USER]        render colours and background; with USER, use that
+#                                   user's aco-theme choices (mode, accent, overrides)
+#   aco-greeter background FILE     use an own image on the login screen
+#   aco-greeter background --reset  back to the generated ACO background
+#   aco-greeter customize           copy the defaults to /etc/aco-greetd for editing
+#   aco-greeter enable | disable    switch the graphical login on or off (next boot)
+#   aco-greeter status              show what is configured
+#
+# Used by the system: `greetd` (service start), `run` (the greeter session) and
+# `theme --if-stale` (before each service start). Everything that writes needs root.
+# Files in /etc/aco-greetd win over the package defaults.
+set -euo pipefail
+
+defaults=/usr/share/arch-dotfiles/greetd
+overrides=/etc/aco-greetd
+state=/var/lib/aco-greetd
+engine=${ACO_THEME_ENGINE:-/usr/share/arch-dotfiles/aco-theme/theme.sh}
+wallpaper_template=${ACO_WALLPAPER_TEMPLATE:-/usr/share/arch-dotfiles/wallpaper/aco-theme/aco.svg.tpl}
+# Rendered once for all screens; ReGreet scales it to cover each monitor.
+background_size=(2560 1440)
+# Scratch directory of `theme`, removed on exit.
+work=""
+trap '[[ -z $work ]] || rm -rf "$work"' EXIT
+
+die() { printf 'aco-greeter: %s\n' "$*" >&2; exit 1; }
+need_root() { ((EUID == 0)) || die "needs root: sudo aco-greeter $*"; }
+usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; }
+
+# The admin's copy in /etc wins over the package default.
+pick() {
+    if [[ -f $overrides/$1 ]]; then echo "$overrides/$1"; else echo "$defaults/$1"; fi
+}
+
+# Sessions whose program is not installed (for example "Hyprland (uwsm-managed)"
+# without uwsm) would fail after a correct password. A Hidden=true copy in a
+# directory that comes first in XDG_DATA_DIRS hides them from ReGreet.
+hide_unavailable_sessions() {
+    local dir=${XDG_RUNTIME_DIR:-/tmp}/aco-greeter file program
+    mkdir -p "$dir/wayland-sessions"
+    rm -f "$dir"/wayland-sessions/*.desktop
+    for file in /usr/share/wayland-sessions/*.desktop; do
+        [[ -f $file ]] || continue
+        program=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$file" | head -n 1)
+        if [[ -n $program ]] && ! command -v "$program" >/dev/null; then
+            printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nHidden=true\n' \
+                "$(basename "$file" .desktop)" "$program" >"$dir/wayland-sessions/${file##*/}"
+        fi
+    done
+    export XDG_DATA_DIRS="$dir:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+}
+
+# The login screen shows the custom image if one is set, else the generated one.
+link_background() {
+    local target=background-aco.png
+    [[ -f $state/background-custom ]] && target=background-custom
+    ln -sfn "$target" "$state/background"
+}
+
+cmd_theme() {
+    need_root theme
+    local user=${1:-} home template
+    if [[ $user == --if-stale ]]; then
+        # Re-render after package updates; keep the user chosen last time.
+        user=$(cat "$state/theme-user" 2>/dev/null || true)
+        if [[ -f $state/theme.css ]]; then
+            local stale=0
+            for template in "$defaults"/aco-theme/*.tpl "$wallpaper_template" "$engine"; do
+                [[ $template -nt $state/theme.css ]] && stale=1
+            done
+            ((stale)) || return 0
+        fi
+    fi
+    [[ -f $engine ]] || die "aco-theme not found ($engine)"
+    work=$(mktemp -d)
+    mkdir -p "$work/greetd/aco-theme" "$work/aco"
+    cp "$defaults"/aco-theme/*.tpl "$work/greetd/aco-theme/"
+    if [[ -f $wallpaper_template ]]; then
+        mkdir -p "$work/wallpaper/aco-theme"
+        cp "$wallpaper_template" "$work/wallpaper/aco-theme/"
+    fi
+    if [[ -n $user ]]; then
+        home=$(getent passwd "$user" | cut -d: -f6) || die "unknown user '$user'"
+        cp -f "$home"/.config/aco/theme.conf "$home"/.config/aco/theme.local.conf "$work/aco/" 2>/dev/null || true
+    fi
+    XDG_CONFIG_HOME=$work bash "$engine" --quiet render
+
+    install -d -m 0755 "$state"
+    install -m 0644 "$work/aco/theme/greetd/theme.css" "$state/theme.css"
+    if [[ -f $work/aco/theme/wallpaper/aco.svg ]]; then
+        rsvg-convert --width "${background_size[0]}" --height "${background_size[1]}" \
+            --output "$state/background-aco.png.tmp" "$work/aco/theme/wallpaper/aco.svg"
+        chmod 0644 "$state/background-aco.png.tmp"
+        mv -f "$state/background-aco.png.tmp" "$state/background-aco.png"
+    fi
+    printf '%s\n' "$user" >"$state/theme-user"
+    link_background
+    echo "aco-greeter: login theme rendered${user:+ with the choices of $user}"
+}
+
+cmd_background() {
+    need_root background
+    local file=${1:-}
+    [[ -n $file ]] || die "usage: aco-greeter background FILE | --reset"
+    if [[ $file == --reset ]]; then
+        rm -f "$state/background-custom"
+    else
+        [[ -f $file ]] || die "no such file: $file"
+        install -m 0644 "$file" "$state/background-custom"
+    fi
+    link_background
+    echo "aco-greeter: background set"
+}
+
+cmd_customize() {
+    need_root customize
+    install -d -m 0755 "$overrides"
+    local file
+    for file in config.toml regreet.toml style.css; do
+        if [[ -e $overrides/$file ]]; then
+            echo "kept    $overrides/$file"
+        else
+            install -m 0644 "$defaults/$file" "$overrides/$file"
+            echo "created $overrides/$file"
+        fi
+    done
+}
+
+cmd_enable() {
+    need_root enable
+    [[ -f $state/theme.css ]] || cmd_theme
+    systemctl enable greetd.service
+    echo "aco-greeter: graphical login enabled; it starts at the next boot."
+}
+
+cmd_disable() {
+    need_root disable
+    systemctl disable greetd.service
+    echo "aco-greeter: graphical login disabled (back to the text console)."
+}
+
+cmd_status() {
+    local enabled file
+    enabled=$(systemctl is-enabled greetd.service 2>/dev/null) || true
+    printf 'service:      %s\n' "${enabled:-not installed}"
+    printf 'theme:        %s\n' "$([[ -f $state/theme.css ]] && echo rendered || echo missing)"
+    printf 'background:   %s\n' "$(readlink "$state/background" 2>/dev/null || echo missing)"
+    for file in config.toml regreet.toml style.css; do
+        printf '%-13s %s\n' "$file:" "$(pick "$file")"
+    done
+}
+
+case ${1:-status} in
+    greetd) exec greetd --config "$(pick config.toml)" ;;
+    run) hide_unavailable_sessions; exec regreet --config "$(pick regreet.toml)" --style "$(pick style.css)" ;;
+    theme) shift; cmd_theme "$@" ;;
+    background) shift; cmd_background "$@" ;;
+    customize) cmd_customize ;;
+    enable) cmd_enable ;;
+    disable) cmd_disable ;;
+    status) cmd_status ;;
+    -h | --help | help) usage ;;
+    *) usage >&2; exit 2 ;;
+esac
